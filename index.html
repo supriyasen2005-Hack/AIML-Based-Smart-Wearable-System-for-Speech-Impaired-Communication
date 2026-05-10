@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASL Interpreter</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            --glass-white: rgba(255, 255, 255, 0.95);
+            --primary-blue: #3B8ED0;
+            --success-green: #10B981;
+            --warning-orange: #F59E0B;
+            --text-mute: #5D6D7E;
+        }
+        body { font-family: 'Roboto', sans-serif; background: var(--bg-gradient); margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        .container { display: grid; grid-template-columns: 1fr 400px; gap: 20px; width: 95%; max-width: 1200px; height: 85vh; }
+        .card { background: var(--glass-white); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
+        .video-container { width: 100%; height: 100%; border-radius: 15px; overflow: hidden; background: #000; position: relative; display: flex; align-items: center; justify-content: center; }
+        video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        .prediction-circle { width: 100px; height: 100px; border-radius: 50%; border: 5px solid #E2E8F0; display: flex; justify-content: center; align-items: center; font-size: 50px; font-weight: bold; color: var(--text-mute); }
+        .high-conf { border-color: var(--success-green); color: var(--success-green); }
+        .med-conf { border-color: var(--warning-orange); color: var(--warning-orange); }
+        .sentence-box { width: 100%; flex-grow: 1; background: #F8FAFC; border: 2px solid #E2E8F0; border-radius: 10px; padding: 10px; font-size: 16px; margin: 10px 0; resize: none; }
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+        button { padding: 15px; border: none; border-radius: 8px; color: white; font-weight: bold; cursor: pointer; }
+        .btn-add { background: var(--primary-blue); }
+        .btn-space { background: #8B5CF6; }
+        .btn-clear { background: #EF4444; width: 100%; margin-top: 10px; }
+        #status-msg { position: absolute; background: rgba(0,0,0,0.7); color: white; padding: 10px 20px; border-radius: 20px; }
+        canvas { display: none; }
+        @media (max-width: 800px) { .container { grid-template-columns: 1fr; grid-template-rows: 1fr auto; height: auto; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <div class="video-container">
+                <video id="webcam" autoplay playsinline muted></video>
+                <div id="status-msg">Starting Camera...</div>
+                <canvas id="snapshot"></canvas>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Prediction</h2>
+            <div id="circle" class="prediction-circle">?</div>
+            <p id="conf-text">Waiting...</p>
+            <textarea id="sentence" class="sentence-box" placeholder="Message..."></textarea>
+            <div class="btn-grid">
+                <button class="btn-add" onclick="addLetter()">ADD</button>
+                <button class="btn-space" onclick="addSpace()">SPACE</button>
+            </div>
+            <button class="btn-clear" onclick="clearText()">CLEAR</button>
+        </div>
+    </div>
+    <script>
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('snapshot');
+        const ctx = canvas.getContext('2d');
+        const statusMsg = document.getElementById('status-msg');
+        const elCircle = document.getElementById('circle');
+        const elSentence = document.getElementById('sentence');
+        const elConf = document.getElementById('conf-text');
+
+        let processing = false;
+        let curLetter = "?";
+        let curConf = 0;
+
+        async function init() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 } } });
+                video.srcObject = stream;
+                statusMsg.style.display = 'none';
+                setInterval(processFrame, 150);
+            } catch (e) {
+                statusMsg.innerText = "Camera Denied/Error";
+            }
+        }
+
+        async function processFrame() {
+            if (processing) return;
+            processing = true;
+            try {
+                if (video.readyState === 4) {
+                    canvas.width = 320; 
+                    canvas.height = video.videoHeight * (320 / video.videoWidth);
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    
+                    const res = await fetch('/process_frame', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ image: canvas.toDataURL('image/jpeg', 0.5) })
+                    });
+                    const data = await res.json();
+                    
+                    curLetter = data.letter;
+                    curConf = data.confidence;
+                    
+                    const pct = Math.round(curConf * 100);
+                    if (curLetter !== "?" && curConf > 0.5) {
+                        elCircle.innerText = curLetter;
+                        elConf.innerText = pct + "%";
+                        elCircle.className = curConf > 0.75 ? "prediction-circle high-conf" : "prediction-circle med-conf";
+                    } else {
+                        elCircle.innerText = "?";
+                        elCircle.className = "prediction-circle";
+                        elConf.innerText = "Align Hand";
+                    }
+                }
+            } catch (e) { console.log(e); }
+            processing = false;
+        }
+
+        function addLetter() { if(curConf > 0.5) elSentence.value += curLetter; }
+        function addSpace() { elSentence.value += " "; }
+        function clearText() { elSentence.value = ""; }
+        
+        init();
+    </script>
+</body>
+</html>
